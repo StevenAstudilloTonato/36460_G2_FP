@@ -1,7 +1,7 @@
 /*El programa permite escoger dos opciones, vectores
 de tamaño n y matriz de tamaño n, son llenados por el usuario
 */
-
+//Grupo N2
 #include <stdio.h>
 //llenar el vector
 void vector(int vector1[], int n) {

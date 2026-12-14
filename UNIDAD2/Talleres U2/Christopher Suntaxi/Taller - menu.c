@@ -1,4 +1,5 @@
 // Taller - Menu
+// Grupo N2
 // Estudiante: Christopher Suntaxi
 // Fecha: 12/11/2026
 #include <stdio.h>

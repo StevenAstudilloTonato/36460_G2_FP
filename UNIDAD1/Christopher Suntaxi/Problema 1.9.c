@@ -1,4 +1,4 @@
-//Ejercicio 9
+//Ejercicio 9 - .
 //Christopher Suntaxi 
 //26-10-2026
 #include <stdio.h>

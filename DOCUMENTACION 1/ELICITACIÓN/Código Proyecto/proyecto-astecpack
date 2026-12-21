@@ -343,7 +343,7 @@ void mostrarBannerBienvenida(int totalActivos) {
     printf("=================================================================================================\n");
     printf("| %-93s |\n", "BIENVENIDO AL SISTEMA DE CONTROL DE INVENTARIO DE REPUESTOS");
     printf("| %-65s Capacidad: %3d / %-10d |\n",
-           "Gestion de Bodega con Busqueda por Dispersion", totalActivos, MAX_REPUESTOS);
+           "ASTECPACK", totalActivos, MAX_REPUESTOS);
     printf("=================================================================================================\n");
 }
 

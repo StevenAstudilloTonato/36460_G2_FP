@@ -24,7 +24,6 @@ int main(void) {
         printf("| %-57s Activos: %3d / %-3d |\n",
                "Control de Bodega", totalRepuestos, MAX_REPUESTOS);
         printf("================================================================================\n");
-''
         printf("| %-76s |\n", "MENU PRINCIPAL:");
         printf("|   %-74s |\n", "[1] Ingresar nuevo producto");
         printf("|   %-74s |\n", "[2] Borrar producto");

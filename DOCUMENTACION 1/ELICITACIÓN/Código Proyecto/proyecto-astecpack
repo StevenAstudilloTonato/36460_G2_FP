@@ -1,0 +1,551 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <errno.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
+
+#define MAX_REPUESTOS 100
+#define CARPETA_DATOS "Inventario-Astecpack"
+#define ARCHIVO_DATOS "Inventario-Astecpack/inventario_repuestos.txt"
+
+#define LIBRE 0
+#define OCUPADO 1
+#define BORRADO -1
+
+typedef struct {
+    char codigo[20];
+    char ubicacion[30];
+    int stock;
+    char descripcion[100];
+    int estado;
+} Repuesto;
+
+void configurarConsola(void);
+void limpiarBuffer(void);
+void leerCadenaSegura(char *destino, int tamano);
+int leerEnteroSeguro(const char *mensaje, int min, int max);
+
+void inicializarTabla(Repuesto *tabla);
+int funcionDispersion(const char *codigo);
+int buscarPorDispersion(const Repuesto *tabla, const char *codigo);
+int insertarPorDispersion(Repuesto *tabla, int *totalActivos, const Repuesto *nuevo, int silencioso);
+
+int crearCarpetaDatos(void);
+int cargarInventario(Repuesto *tabla, int *totalActivos);
+int guardarInventario(const Repuesto *tabla);
+
+void imprimirLineaTabla(void);
+void imprimirEncabezadoTabla(void);
+void imprimirFilaRepuesto(const Repuesto *rep);
+void mostrarBannerBienvenida(int totalActivos);
+int mostrarMenuPrincipal(void);
+int menuPostAccion(void);
+
+void opcionIngresarRepuesto(Repuesto *tabla, int *totalActivos);
+void opcionBorrarRepuesto(Repuesto *tabla, int *totalActivos);
+void opcionBuscarRepuesto(Repuesto *tabla);
+void opcionMostrarTodos(const Repuesto *tabla, int totalActivos);
+void finalizarPrograma(const Repuesto *tabla);
+
+int main(void) {
+    Repuesto inventario[MAX_REPUESTOS];
+    int totalActivos = 0;
+    int opcion = 0;
+    int continuar = 1;
+
+    configurarConsola();
+    crearCarpetaDatos();
+    inicializarTabla(inventario);
+
+    cargarInventario(inventario, &totalActivos);
+
+    while (continuar) {
+        mostrarBannerBienvenida(totalActivos);
+        opcion = mostrarMenuPrincipal();
+
+        switch (opcion) {
+            case 1:
+                opcionIngresarRepuesto(inventario, &totalActivos);
+                if (!menuPostAccion()) {
+                    finalizarPrograma(inventario);
+                    continuar = 0;
+                }
+                break;
+
+            case 2:
+                opcionBorrarRepuesto(inventario, &totalActivos);
+                if (!menuPostAccion()) {
+                    finalizarPrograma(inventario);
+                    continuar = 0;
+                }
+                break;
+
+            case 3:
+                opcionBuscarRepuesto(inventario);
+                if (!menuPostAccion()) {
+                    finalizarPrograma(inventario);
+                    continuar = 0;
+                }
+                break;
+
+            case 4:
+                opcionMostrarTodos(inventario, totalActivos);
+                if (!menuPostAccion()) {
+                    finalizarPrograma(inventario);
+                    continuar = 0;
+                }
+                break;
+
+            case 5:
+                finalizarPrograma(inventario);
+                continuar = 0;
+                break;
+
+            default:
+                printf("\n  [!] Opcion no valida. Intente nuevamente.\n");
+                break;
+        }
+    }
+
+    return 0;
+}
+
+void configurarConsola(void) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+}
+
+void limpiarBuffer(void) {
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF) {
+    }
+}
+
+void leerCadenaSegura(char *destino, int tamano) {
+    if (fgets(destino, tamano, stdin) != NULL) {
+        size_t len = strlen(destino);
+        if (len > 0 && destino[len - 1] == '\n') {
+            destino[len - 1] = '\0';
+        } else {
+            limpiarBuffer();
+        }
+        for (size_t i = 0; destino[i] != '\0'; i++) {
+            if (destino[i] == '|') {
+                destino[i] = '/';
+            }
+        }
+    } else {
+        destino[0] = '\0';
+    }
+}
+
+int leerEnteroSeguro(const char *mensaje, int min, int max) {
+    char buffer[64];
+    char *finPtr = NULL;
+    long valor = 0;
+
+    while (1) {
+        printf("%s", mensaje);
+        if (fgets(buffer, sizeof(buffer), stdin) == NULL) {
+            return min;
+        }
+        valor = strtol(buffer, &finPtr, 10);
+        while (*finPtr != '\0' && isspace((unsigned char)*finPtr)) {
+            finPtr++;
+        }
+        if (finPtr != buffer && *finPtr == '\0' && valor >= min && valor <= max) {
+            return (int)valor;
+        }
+        printf("  [!] Entrada invalida. Ingrese un numero entero entre %d y %d.\n", min, max);
+    }
+}
+
+void inicializarTabla(Repuesto *tabla) {
+    for (int i = 0; i < MAX_REPUESTOS; i++) {
+        Repuesto *ptr = tabla + i;
+        ptr->codigo[0] = '\0';
+        ptr->ubicacion[0] = '\0';
+        ptr->stock = 0;
+        ptr->descripcion[0] = '\0';
+        ptr->estado = LIBRE;
+    }
+}
+
+int funcionDispersion(const char *codigo) {
+    unsigned long hash = 0;
+    for (int i = 0; codigo[i] != '\0'; i++) {
+        hash = hash * 31 + (unsigned char)codigo[i];
+    }
+    return (int)(hash % MAX_REPUESTOS);
+}
+
+int buscarPorDispersion(const Repuesto *tabla, const char *codigo) {
+    int inicio = funcionDispersion(codigo);
+
+    for (int i = 0; i < MAX_REPUESTOS; i++) {
+        int pos = (inicio + i) % MAX_REPUESTOS;
+        const Repuesto *actual = tabla + pos;
+
+        if (actual->estado == LIBRE) {
+            return -1;
+        }
+        if (actual->estado == OCUPADO && strcmp(actual->codigo, codigo) == 0) {
+            return pos;
+        }
+    }
+    return -1;
+}
+
+int insertarPorDispersion(Repuesto *tabla, int *totalActivos, const Repuesto *nuevo, int silencioso) {
+    if (*totalActivos >= MAX_REPUESTOS) {
+        if (!silencioso) {
+            printf("\n  [!] Maximo de repuestos (%d/%d). No es posible ingresar mas productos.\n",
+                   *totalActivos, MAX_REPUESTOS);
+        }
+        return -1;
+    }
+
+    if (buscarPorDispersion(tabla, nuevo->codigo) != -1) {
+        if (!silencioso) {
+            printf("\n  [!] Error: El codigo '%s' ya se encuentra registrado.\n", nuevo->codigo);
+        }
+        return -2;
+    }
+
+    int inicio = funcionDispersion(nuevo->codigo);
+    for (int i = 0; i < MAX_REPUESTOS; i++) {
+        int pos = (inicio + i) % MAX_REPUESTOS;
+        Repuesto *celda = tabla + pos;
+
+        if (celda->estado != OCUPADO) {
+            *celda = *nuevo;
+            celda->estado = OCUPADO;
+            (*totalActivos)++;
+            return pos;
+        }
+    }
+    return -1;
+}
+
+int crearCarpetaDatos(void) {
+#ifdef _WIN32
+    int resultado = _mkdir(CARPETA_DATOS);
+#else
+    int resultado = mkdir(CARPETA_DATOS, 0755);
+#endif
+    if (resultado == 0 || errno == EEXIST) {
+        return 1;
+    }
+    printf("\n  [!] Error: No se pudo crear la carpeta '%s'.\n", CARPETA_DATOS);
+    return 0;
+}
+
+int cargarInventario(Repuesto *tabla, int *totalActivos) {
+    FILE *archivo = fopen(ARCHIVO_DATOS, "r");
+    if (archivo == NULL) {
+        return 0;
+    }
+
+    char linea[256];
+    int cargados = 0;
+
+    while (fgets(linea, sizeof(linea), archivo) != NULL) {
+        size_t len = strlen(linea);
+        while (len > 0 && (linea[len - 1] == '\n' || linea[len - 1] == '\r')) {
+            linea[--len] = '\0';
+        }
+        if (len == 0) {
+            continue;
+        }
+
+        Repuesto temp;
+        memset(&temp, 0, sizeof(Repuesto));
+
+        char *tokCodigo = strtok(linea, "|");
+        char *tokUbicacion = strtok(NULL, "|");
+        char *tokStock = strtok(NULL, "|");
+        char *tokDescripcion = strtok(NULL, "|");
+
+        if (tokCodigo && tokUbicacion && tokStock && tokDescripcion) {
+            strncpy(temp.codigo, tokCodigo, sizeof(temp.codigo) - 1);
+            strncpy(temp.ubicacion, tokUbicacion, sizeof(temp.ubicacion) - 1);
+            temp.stock = atoi(tokStock);
+            strncpy(temp.descripcion, tokDescripcion, sizeof(temp.descripcion) - 1);
+            temp.estado = OCUPADO;
+
+            if (insertarPorDispersion(tabla, totalActivos, &temp, 1) >= 0) {
+                cargados++;
+            }
+        }
+    }
+
+    fclose(archivo);
+    return cargados;
+}
+
+int guardarInventario(const Repuesto *tabla) {
+    if (!crearCarpetaDatos()) {
+        return 0;
+    }
+
+    FILE *archivo = fopen(ARCHIVO_DATOS, "w");
+    if (archivo == NULL) {
+        printf("\n  [!] Error: No se pudo abrir '%s' para guardar los datos.\n", ARCHIVO_DATOS);
+        return 0;
+    }
+
+    for (int i = 0; i < MAX_REPUESTOS; i++) {
+        const Repuesto *actual = tabla + i;
+        if (actual->estado == OCUPADO) {
+            fprintf(archivo, "%s|%s|%d|%s\n",
+                    actual->codigo,
+                    actual->ubicacion,
+                    actual->stock,
+                    actual->descripcion);
+        }
+    }
+
+    fclose(archivo);
+    return 1;
+}
+
+void imprimirLineaTabla(void) {
+    printf("+----------------+--------------------------+----------+----------------------------------------+\n");
+}
+
+void imprimirEncabezadoTabla(void) {
+    imprimirLineaTabla();
+    printf("| %-14s | %-24s | %8s | %-38s |\n",
+           "CODIGO", "UBICACION ESTANTERIA", "STOCK", "DESCRIPCION (MEDIDAS / DATOS)");
+    imprimirLineaTabla();
+}
+
+void imprimirFilaRepuesto(const Repuesto *rep) {
+    printf("| %-14.14s | %-24.24s | %8d | %-38.38s |\n",
+           rep->codigo,
+           rep->ubicacion,
+           rep->stock,
+           rep->descripcion);
+}
+
+void mostrarBannerBienvenida(int totalActivos) {
+    printf("\n");
+    printf("=================================================================================================\n");
+    printf("| %-93s |\n", "BIENVENIDO AL SISTEMA DE CONTROL DE INVENTARIO DE REPUESTOS");
+    printf("| %-65s Capacidad: %3d / %-10d |\n",
+           "Gestion de Bodega con Busqueda por Dispersion", totalActivos, MAX_REPUESTOS);
+    printf("=================================================================================================\n");
+}
+
+int mostrarMenuPrincipal(void) {
+    printf("| %-93s |\n", "MENU PRINCIPAL:");
+    printf("|   %-91s |\n", "[1] Ingresar nuevo producto");
+    printf("|   %-91s |\n", "[2] Borrar producto");
+    printf("|   %-91s |\n", "[3] Buscar producto");
+    printf("|   %-91s |\n", "[4] Mostrar todos los repuestos");
+    printf("|   %-91s |\n", "[5] Salida");
+    printf("=================================================================================================\n");
+    return leerEnteroSeguro("  Seleccione una opcion (1-5): ", 1, 5);
+}
+
+int menuPostAccion(void) {
+    printf("\n-------------------------------------------------------------------------------------------------\n");
+    printf("  Que desea hacer ahora?\n");
+    printf("    %-42s %-42s\n", "[1] Regresar al menu principal", "[2] Salir del programa");
+    printf("-------------------------------------------------------------------------------------------------\n");
+    int sel = leerEnteroSeguro("  Seleccione una opcion (1-2): ", 1, 2);
+    return (sel == 1) ? 1 : 0;
+}
+
+void opcionIngresarRepuesto(Repuesto *tabla, int *totalActivos) {
+    printf("\n--- [1] INGRESAR NUEVO PRODUCTO ---\n");
+
+    if (*totalActivos >= MAX_REPUESTOS) {
+        printf("\n  [!] Maximo de repuestos (%d/%d). No se pueden registrar mas productos.\n",
+               *totalActivos, MAX_REPUESTOS);
+        return;
+    }
+
+    Repuesto nuevo;
+    memset(&nuevo, 0, sizeof(Repuesto));
+
+    do {
+        printf("  Ingrese codigo del repuesto        : ");
+        leerCadenaSegura(nuevo.codigo, sizeof(nuevo.codigo));
+        if (strlen(nuevo.codigo) == 0) {
+            printf("  [!] El codigo no puede quedar vacio.\n");
+        }
+    } while (strlen(nuevo.codigo) == 0);
+
+    if (buscarPorDispersion(tabla, nuevo.codigo) != -1) {
+        printf("\n  [!] Ya existe un repuesto registrado con el codigo '%s'.\n", nuevo.codigo);
+        return;
+    }
+
+    do {
+        printf("  Ingrese ubicacion en estanteria    : ");
+        leerCadenaSegura(nuevo.ubicacion, sizeof(nuevo.ubicacion));
+        if (strlen(nuevo.ubicacion) == 0) {
+            printf("  [!] La ubicacion no puede quedar vacia.\n");
+        }
+    } while (strlen(nuevo.ubicacion) == 0);
+
+    nuevo.stock = leerEnteroSeguro("  Ingrese stock disponible           : ", 0, 1000000);
+
+    do {
+        printf("  Ingrese descripcion (medidas/datos): ");
+        leerCadenaSegura(nuevo.descripcion, sizeof(nuevo.descripcion));
+        if (strlen(nuevo.descripcion) == 0) {
+            printf("  [!] La descripcion no puede quedar vacia.\n");
+        }
+    } while (strlen(nuevo.descripcion) == 0);
+
+    int pos = insertarPorDispersion(tabla, totalActivos, &nuevo, 0);
+    if (pos >= 0) {
+        if (guardarInventario(tabla)) {
+            printf("\n  [OK] Repuesto guardado correctamente (Posicion hash: %d | Total: %d/%d).\n\n",
+                   pos, *totalActivos, MAX_REPUESTOS);
+        } else {
+            printf("\n  [!] Repuesto agregado en memoria, pero no se pudo guardar en el archivo.\n\n");
+        }
+        imprimirEncabezadoTabla();
+        imprimirFilaRepuesto(tabla + pos);
+        imprimirLineaTabla();
+    }
+}
+
+void opcionBorrarRepuesto(Repuesto *tabla, int *totalActivos) {
+    char codigoBuscar[20];
+    printf("\n--- [2] BORRAR PRODUCTO ---\n");
+    printf("  Ingrese el codigo del repuesto a borrar: ");
+    leerCadenaSegura(codigoBuscar, sizeof(codigoBuscar));
+
+    int pos = buscarPorDispersion(tabla, codigoBuscar);
+    if (pos == -1) {
+        printf("\n  [!] No se encontro ningun repuesto con el codigo '%s'.\n", codigoBuscar);
+        return;
+    }
+
+    Repuesto *objetivo = tabla + pos;
+    printf("\n  Repuesto encontrado:\n");
+    imprimirEncabezadoTabla();
+    imprimirFilaRepuesto(objetivo);
+    imprimirLineaTabla();
+
+    objetivo->estado = BORRADO;
+    objetivo->codigo[0] = '\0';
+    objetivo->ubicacion[0] = '\0';
+    objetivo->stock = 0;
+    objetivo->descripcion[0] = '\0';
+    (*totalActivos)--;
+
+    if (guardarInventario(tabla)) {
+        printf("\n  [OK] El repuesto '%s' fue eliminado del inventario y del archivo.\n", codigoBuscar);
+    } else {
+        printf("\n  [!] El repuesto '%s' fue eliminado en memoria, pero no se pudo actualizar el archivo.\n", codigoBuscar);
+    }
+}
+
+void opcionBuscarRepuesto(Repuesto *tabla) {
+    char codigoBuscar[20];
+    printf("\n--- [3] BUSCAR PRODUCTO ---\n");
+    printf("  Ingrese el codigo del repuesto a buscar: ");
+    leerCadenaSegura(codigoBuscar, sizeof(codigoBuscar));
+
+    int pos = buscarPorDispersion(tabla, codigoBuscar);
+    if (pos == -1) {
+        printf("\n  [!] No se encontro ningun repuesto con el codigo '%s'.\n", codigoBuscar);
+        return;
+    }
+
+    Repuesto *encontrado = tabla + pos;
+    printf("\n  Resultado de busqueda (Posicion hash: %d):\n", pos);
+    imprimirEncabezadoTabla();
+    imprimirFilaRepuesto(encontrado);
+    imprimirLineaTabla();
+
+    printf("\n  Desea modificar el stock de este repuesto?\n");
+    printf("    [1] Si, descontar unidades vendidas (restar al stock)\n");
+    printf("    [2] Si, establecer nuevo stock total / reabastecer\n");
+    printf("    [3] No, continuar sin modificar\n");
+
+    int opcionStock = leerEnteroSeguro("  Seleccione una opcion (1-3): ", 1, 3);
+
+    if (opcionStock == 1) {
+        if (encontrado->stock == 0) {
+            printf("\n  [!] El repuesto se encuentra agotado (Stock = 0).\n");
+            return;
+        }
+        int vendidos = leerEnteroSeguro("  Ingrese la cantidad vendida a descontar: ", 1, encontrado->stock);
+        encontrado->stock -= vendidos;
+        if (guardarInventario(tabla)) {
+            printf("\n  [OK] Stock actualizado (-%d unidades).\n", vendidos);
+        } else {
+            printf("\n  [!] Stock actualizado en memoria, pero no se pudo guardar en el archivo.\n");
+        }
+        if (encontrado->stock == 0) {
+            printf("  [AVISO] El repuesto '%s' se ha AGOTADO (Stock = 0).\n", encontrado->codigo);
+        }
+        imprimirEncabezadoTabla();
+        imprimirFilaRepuesto(encontrado);
+        imprimirLineaTabla();
+
+    } else if (opcionStock == 2) {
+        int nuevoStock = leerEnteroSeguro("  Ingrese el nuevo valor de stock: ", 0, 1000000);
+        encontrado->stock = nuevoStock;
+        if (guardarInventario(tabla)) {
+            printf("\n  [OK] Stock actualizado correctamente.\n");
+        } else {
+            printf("\n  [!] Stock actualizado en memoria, pero no se pudo guardar en el archivo.\n");
+        }
+        if (encontrado->stock == 0) {
+            printf("  [AVISO] El repuesto '%s' se encuentra AGOTADO (Stock = 0).\n", encontrado->codigo);
+        }
+        imprimirEncabezadoTabla();
+        imprimirFilaRepuesto(encontrado);
+        imprimirLineaTabla();
+    }
+}
+
+void opcionMostrarTodos(const Repuesto *tabla, int totalActivos) {
+    printf("\n--- [4] INVENTARIO COMPLETO DE REPUESTOS ---\n");
+
+    if (totalActivos == 0) {
+        printf("\n  [i] No existen repuestos registrados actualmente.\n");
+        return;
+    }
+
+    imprimirEncabezadoTabla();
+    for (int i = 0; i < MAX_REPUESTOS; i++) {
+        const Repuesto *actual = tabla + i;
+        if (actual->estado == OCUPADO) {
+            imprimirFilaRepuesto(actual);
+        }
+    }
+    imprimirLineaTabla();
+    printf("| %-65s Total: %3d / %-14d |\n",
+           "Resumen de almacenamiento en bodega", totalActivos, MAX_REPUESTOS);
+    imprimirLineaTabla();
+}
+
+void finalizarPrograma(const Repuesto *tabla) {
+    int guardado = guardarInventario(tabla);
+    printf("\n=================================================================================================\n");
+    if (guardado) {
+        printf("| %-93s |\n", "Inventario guardado en 'Inventario-Astecpack/inventario_repuestos.txt'.");
+    } else {
+        printf("| %-93s |\n", "No se pudo guardar el inventario en el archivo.");
+    }
+    printf("| %-93s |\n", "Gracias por su visita. Hasta pronto!");
+    printf("=================================================================================================\n\n");
+}
